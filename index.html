@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Oranın Ötesi | GTS 1.0</title>
+<style>
+:root{color-scheme:dark;font-family:Inter,system-ui,Arial;background:#090909;color:#f5f5f5}
+*{box-sizing:border-box}body{margin:0;padding:18px;max-width:900px;margin:auto}
+header{display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #333;padding-bottom:14px}
+h1{font-size:22px;margin:0}small,.muted{color:#aaa}.tag{color:#f5d000;border:1px solid #7c6b00;padding:5px 9px;border-radius:20px;font-size:12px}
+.panel{background:#151515;border:1px solid #333;border-radius:15px;padding:16px;margin-top:15px}
+select,button{background:#222;color:white;border:1px solid #555;border-radius:9px;padding:11px;font-size:15px}
+select{width:100%;margin-top:10px}button{cursor:pointer}button.primary{background:#f5d000;color:#111;border:0;font-weight:800}
+.score{text-align:center;font-size:54px;font-weight:900;color:#f5d000;margin:8px}
+.bar{height:12px;background:#333;border-radius:20px;overflow:hidden}.fill{height:100%;background:#f5d000;width:0}
+.grid{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}.metric{background:#202020;padding:12px;border-radius:10px}
+.metric b{display:block;font-size:23px;margin-top:5px}.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.team{font-size:18px;font-weight:750}.status{margin-top:10px;color:#aaa;font-size:13px}
+.warning{color:#ffbd4a}.danger{color:#ff6565}.good{color:#8de0a2}
+@media(min-width:650px){.grid{grid-template-columns:repeat(4,1fr)}}
+</style>
+</head>
+<body>
+<header><div><h1>ORANIN ÖTESİ</h1><small>GTS 1.0 · Gol Tehlike Radarı</small></div><span class="tag">CANLI VERİ</span></header>
+<section class="panel">
+  <div class="row"><b>Canlı maç seç</b><button onclick="loadLive()">Maçları yenile</button></div>
+  <select id="matches"><option value="">Canlı maçlar yükleniyor…</option></select>
+  <div class="status" id="status">Veri kaynağı: API-Football. Maç seçildiğinde istatistikler dakikada bir yenilenir.</div>
+</section>
+<section class="panel" id="matchPanel" hidden>
+  <div class="row" style="justify-content:space-between"><span id="league" class="muted"></span><span id="minute" class="tag"></span></div>
+  <div class="row" style="justify-content:space-around;margin:18px 0">
+    <div class="team" id="home">Ev sahibi</div><div class="score" id="goals">0 - 0</div><div class="team" id="away">Deplasman</div>
+  </div>
+  <div style="text-align:center"><div class="muted">GOL TEHLİKE PUANI · HÜCUM EDEN TAKIM</div><div class="score" id="dangerScore">—</div><div id="level">İstatistik bekleniyor</div></div>
+  <div class="bar"><div class="fill" id="fill"></div></div>
+  <div class="grid" style="margin-top:16px">
+    <div class="metric">Toplam şut<b id="shots">—</b></div>
+    <div class="metric">İsabetli şut<b id="on">—</b></div>
+    <div class="metric">Korner<b id="corners">—</b></div>
+    <div class="metric">Ceza sahası şutu*<b id="inside">—</b></div>
+  </div>
+  <p class="muted" style="font-size:12px">*Sağlayıcının “Shots insidebox” verisi. Puan, maçın o ana kadarki toplam istatistiklerinden deneysel olarak hesaplanır; son 10 dakikayı veya gol olasılığını temsil etmez.</p>
+</section>
+<script>
+let selected=null, timer=null;
+const $=id=>document.getElementById(id);
+async function getJSON(url){const r=await fetch(url);const j=await r.json();if(!r.ok)throw new Error(j.error||"API hatası");return j}
+function teamStats(rows,name){return rows.find(x=>x.team?.name===name)?.statistics||[]}
+function val(stats,label){let x=stats.find(s=>s.type===label)?.value;return Number(String(x??0).replace("%",""))||0}
+async function loadLive(){
+  $("status").textContent="Canlı maçlar alınıyor…";
+  try{
+    const j=await getJSON("/api/live"), sel=$("matches");sel.innerHTML="";
+    const arr=j.response||[];
+    if(!arr.length){sel.innerHTML='<option value="">Şu anda canlı maç bulunamadı</option>';$("status").textContent="Canlı maç bulunamadı veya API planı bu veriyi sunmuyor.";return}
+    arr.forEach(f=>{let o=document.createElement("option");o.value=f.fixture.id;o.textContent=`${f.league.name} · ${f.teams.home.name} ${f.goals.home}-${f.goals.away} ${f.teams.away.name} · ${f.fixture.status.elapsed??"?"}'`;o.dataset.match=JSON.stringify(f);sel.appendChild(o)});
+    sel.onchange=()=>choose();choose();$("status").textContent=`${arr.length} canlı maç listelendi.`;
+  }catch(e){$("status").textContent=e.message}
+}
+function choose(){let opt=$("matches").selectedOptions[0];if(!opt||!opt.value)return;selected=JSON.parse(opt.dataset.match);renderMatch();refreshStats();if(timer)clearInterval(timer);timer=setInterval(refreshStats,60000)}
+function renderMatch(){let f=selected;$("matchPanel").hidden=false;$("league").textContent=f.league.name+" · "+f.league.country;$("minute").textContent=(f.fixture.status.elapsed??"—")+"′";$("home").textContent=f.teams.home.name;$("away").textContent=f.teams.away.name;$("goals").textContent=`${f.goals.home} - ${f.goals.away}`}
+async function refreshStats(){
+ if(!selected)return;
+ try{
+  const j=await getJSON("/api/statistics/"+selected.fixture.id),rows=j.response||[];
+  const h=teamStats(rows,selected.teams.home.name),a=teamStats(rows,selected.teams.away.name);
+  const hs={shots:val(h,"Total Shots"),on:val(h,"Shots on Goal"),corners:val(h,"Corner Kicks"),inside:val(h,"Shots insidebox")};
+  const as={shots:val(a,"Total Shots"),on:val(a,"Shots on Goal"),corners:val(a,"Corner Kicks"),inside:val(a,"Shots insidebox")};
+  const score=s=>Math.min(100,s.shots*4+s.on*12+s.corners*4+s.inside*5);
+  const sh=score(hs),sa=score(as),best=sh>=sa?hs:as,pts=Math.max(sh,sa);
+  $("shots").textContent=`${hs.shots} - ${as.shots}`;$("on").textContent=`${hs.on} - ${as.on}`;$("corners").textContent=`${hs.corners} - ${as.corners}`;$("inside").textContent=`${hs.inside} - ${as.inside}`;
+  $("dangerScore").textContent=pts;$("fill").style.width=pts+"%";
+  $("level").textContent=pts>=75?"ÇOK YÜKSEK TEHLİKE":pts>=50?"YÜKSEK TEHLİKE":pts>=25?"ORTA TEHLİKE":"DÜŞÜK TEHLİKE";
+  $("level").className=pts>=75?"danger":pts>=50?"warning":"good";
+  $("status").textContent="Son güncelleme: "+new Date().toLocaleTimeString("tr-TR")+" · En yüksek hücum puanı: "+(sh>=sa?selected.teams.home.name:selected.teams.away.name);
+ }catch(e){$("status").textContent=e.message}
+}
+loadLive();
+</script>
+</body></html>
